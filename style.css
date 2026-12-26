@@ -27,7 +27,7 @@ header::after { content: ''; order: 1; flex: 1; } .settings { order: 2; }
 output { color: var(--ink); min-width: 3ch; font-variant-numeric: tabular-nums; }
 
 #drive { flex: 1; min-height: 0; display: grid; gap: 8px; padding: 0 12px 12px;
-  grid-template: "revs revs revs" 13% "tyres centre times" minmax(0, 1fr) "pedals pedals map" 22% / 1fr 1.25fr 1fr; }
+  grid-template: "revs revs revs" 13% "tyres centre times" minmax(0, 1fr) "pedals sectors map" 22% / 1fr 1.25fr 1fr; }
 #drive > section { background: var(--panel); border-radius: 6px; padding: 10px 14px; min-width: 0; min-height: 0; overflow: hidden; }
 b, dd, #gear { font-family: var(--num); font-weight: 700; font-variant-numeric: tabular-nums; }
 
@@ -58,7 +58,10 @@ b, dd, #gear { font-family: var(--num); font-weight: 700; font-variant-numeric: 
 .delta b.up { color: var(--good); } .delta b.down { color: var(--bad); }
 .times dl div { display: flex; justify-content: space-between; align-items: baseline; }
 dt { color: var(--dim); }
-.times dd { font-size: min(5vh, 2.6vw); line-height: 1.15; }
+.times dd { font-size: min(4.1vh, 2.6vw); line-height: 1.12; }
+.sectors { grid-area: sectors; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; align-items: center; }
+.sectors div { display: flex; flex-direction: column; line-height: 1.15; color: var(--dim); white-space: nowrap; border-top: 3px solid var(--line); padding-top: 4px; } .sectors .now { border-color: var(--warn); }
+.sectors b { font-size: min(5.5vh, 2.6vw); color: var(--ink); } .sectors i { font-style: normal; } .sectors .up { color: var(--good); } .sectors .down { color: var(--bad); }
 
 .pedals { grid-area: pedals; display: flex; flex-direction: column; }
 .pedals p { color: var(--dim); font-size: 13px; }
@@ -102,6 +105,19 @@ h2 { font-size: 18px; font-weight: 600; }
 .play { display: flex; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; } #r-play { min-width: 84px; background: var(--ink); color: var(--bg); }
 .figures { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; background: var(--panel); border-radius: 6px; padding: 14px 20px; }
 .figures dd { font-size: 32px; line-height: 1.1; }
+#insights { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 24px; } #in-empty { color: var(--dim); font-size: 18px; text-align: center; margin: 20vh auto; max-width: 30em; }
+#in-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#in-body > .pick, #in-body > .wide { grid-column: 1 / -1; } .pick { color: var(--dim); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+select, #plan input { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; min-height: 44px; padding: 0 10px; max-width: 100%; }
+.card { background: var(--panel); border-radius: 6px; padding: 16px 20px; min-width: 0; } .card canvas { height: 220px; margin-top: 8px; touch-action: pan-y; }
+.note { color: var(--dim); margin: 2px 0 8px; } #use-shift { margin-top: 10px; min-height: 44px; }
+#focus { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 20px; } .focus-map canvas { height: 100%; min-height: 260px; }
+.scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; } #charts h2 { margin: 20px 0 6px; }
+th { text-align: left; font-weight: 400; color: var(--dim); font-size: 13px; } th, td { padding: 7px 12px 7px 0; border-top: 1px solid var(--line); vertical-align: baseline; } tr:first-child th { border: 0; }
+td.n { font: 700 20px/1.1 var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; } td.up { color: var(--good); } td.down { color: var(--bad); } td.why { color: var(--dim); min-width: 11em; }
+#handling div { border-top: 1px solid var(--line); padding: 8px 0; } #handling dt { color: var(--ink); } #handling dd { font: inherit; color: var(--dim); }
+#plan { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; } #plan label { color: var(--dim); font-size: 13px; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; } #plan input { background: var(--bg); width: 100%; }
+#plan-out { margin-top: 14px; white-space: pre-line; } #r-csv { margin-left: auto; }
 footer { color: var(--dim); font-size: 13px; padding-top: 14px; }
 
 #setup { flex: 1; min-height: 0; overflow: auto; padding: 24px; display: grid; place-items: center; }
@@ -118,12 +134,13 @@ footer { color: var(--dim); font-size: 13px; padding-top: 14px; }
 }
 @media (max-width: 1000px) { #session { display: none; } }
 @media (max-width: 760px) {
+  #in-body { grid-template-columns: minmax(0, 1fr); } #focus { grid-template-columns: minmax(0, 1fr); }
   #replay { grid-template: 46vh auto auto / minmax(0, 1fr); flex: none; } .figures { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 640px) {
-  header { flex-wrap: wrap; gap: 4px 8px; } .brand { display: none; } nav a { padding: 9px 10px; } .settings input { width: 80px; }
-  #drive { overflow: auto; grid-template: "revs revs" 48px "centre centre" auto "times times" auto "tyres tyres" auto "pedals pedals" 110px "map map" 190px / 1fr 1fr; }
+  header { flex-wrap: wrap; gap: 4px 8px; } .brand { display: none; } nav a { padding: 9px 8px; } .settings, #drive-tools { flex-wrap: wrap; } .settings input { width: 80px; }
+  #drive { overflow: auto; grid-template: "revs revs" 48px "centre centre" auto "times times" auto "sectors sectors" auto "tyres tyres" auto "pedals pedals" 110px "map map" 190px / 1fr 1fr; }
   #drive > section { min-height: auto; overflow: visible; }
-  #gear { font-size: 42vw; } .under b { font-size: 11vw; } .tyre { min-height: 92px; } .tyre b { font-size: 34px; } .delta b { font-size: 44px; } .times dd { font-size: 24px; }
+  #gear { font-size: 42vw; } .under b { font-size: 11vw; } .tyre { min-height: 92px; } .tyre b { font-size: 34px; } .delta b { font-size: 44px; } .times dd, .sectors b { font-size: 24px; }
   #laps { grid-template-columns: minmax(0, 1fr); } #compare { position: static; }
 }

@@ -19,3 +19,118 @@ export function at(samples, v, col, key = D) {
   const span = b[key] - a[key];
   return span ? a[col] + (b[col] - a[col]) * (v - a[key]) / span : a[col];
 }
+
+// ---- lap analysis, shared by the comparison and the insights page
+// Later laps also hold steering (-1 to 1), engine power in kW, and balance:
+// front minus rear slip angle, so above zero the front is sliding more (understeer).
+export const STEER = 9, KW = 10, BAL = 11;
+
+export const isClean = l => !l.rewound && !l.pit;
+export const median = list => {
+  const s = [...list].sort((a, b) => a - b), m = s.length >> 1;
+  return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null;
+};
+
+// Corners are the places where the car clearly slows down. Each one runs from the fastest point before it to the fastest after.
+export function corners(samples, slowdown = 12) {
+  const out = [];
+  let peak = samples[0], low = null, from = samples[0][D];
+  for (const s of samples) {
+    if (!low) {
+      if (s[KMH] > peak[KMH]) peak = s;
+      else if (s[KMH] < peak[KMH] - slowdown) low = s;
+    } else if (s[KMH] < low[KMH]) low = s;
+    else if (s[KMH] > low[KMH] + slowdown) {
+      if (out.length) out.at(-1).to = from = peak[D];
+      out.push({ from, apex: low[D] });
+      low = null; peak = s;
+    }
+  }
+  if (low) { if (out.length) out.at(-1).to = from = peak[D]; out.push({ from, apex: low[D] }); }
+  if (out.length) { out[0].from = 0; out.at(-1).to = Infinity; }
+  return out.map((c, i) => ({ n: i + 1, ...c }));
+}
+
+const clockAt = (lap, d) => d <= 0 ? 0 : d >= lap.samples.at(-1)[D] ? lap.time : at(lap.samples, d, T);
+
+// How one lap took one corner, or null if that part was not recorded.
+export function pass(lap, corner) {
+  const s = lap.samples, end = Math.min(corner.to, s.at(-1)[D]);
+  if (s[0][D] > corner.from + 20 || s.at(-1)[D] < corner.apex + 20) return null;
+  let slowest = Infinity, brakeAt = null, powerAt = null, apex = corner.apex;
+  const first = rowIndex(s, corner.from), last = rowIndex(s, end);
+  for (let i = first; i <= last; i++) if (s[i][KMH] < slowest) { slowest = s[i][KMH]; apex = s[i][D]; }
+  for (let i = first; i <= last; i++) {
+    if (brakeAt === null && s[i][D] <= apex && s[i][BRK] > 0.1) brakeAt = s[i][D];
+    if (powerAt === null && s[i][D] >= apex && s[i][THR] > 0.9) powerAt = s[i][D];
+  }
+  return { time: clockAt(lap, corner.to) - clockAt(lap, corner.from), slowest, brakeAt, powerAt };
+}
+
+// What `mine` did differently from `other` that fits the time it lost or gained, largest first.
+export function reasons(mine, other, speed = v => v, unit = 'km/h') {
+  const way = Math.sign(mine.time - other.time), list = []; // 1 when mine was slower
+  const add = (diff, limit, slowerSign, text) => {
+    // Points far apart belong to different moments, such as a lift or a slide, not to the same braking zone.
+    if (Math.abs(diff) >= limit && Math.sign(diff) === way * slowerSign && Math.abs(diff) <= 150) list.push([Math.abs(diff) / limit, text]);
+  };
+  const slow = mine.slowest - other.slowest, brake = mine.brakeAt - other.brakeAt, power = mine.powerAt - other.powerAt;
+  add(slow, 3, -1, `${Math.round(Math.abs(speed(slow)))} ${unit} ${slow < 0 ? 'slower' : 'faster'} at the slowest point`);
+  if (mine.brakeAt !== null && other.brakeAt !== null) add(brake, 8, -1, `braked ${Math.round(Math.abs(brake))} m ${brake < 0 ? 'earlier' : 'later'}`);
+  if (mine.powerAt !== null && other.powerAt !== null) add(power, 10, 1, `full throttle ${Math.round(Math.abs(power))} m ${power < 0 ? 'earlier' : 'later'}`);
+  return list.sort((a, b) => b[0] - a[0]).map(r => r[1]);
+}
+
+// Forza does not send its own sector times, so the lap is cut into three equal lengths.
+export const thirds = lap => {
+  const end = lap.samples.at(-1)[D], a = clockAt(lap, end / 3), b = clockAt(lap, end * 2 / 3);
+  return [a, b - a, lap.time - b];
+};
+
+const inGear = s => s[GEAR] >= 1 && s[GEAR] <= 10;
+
+// Typical full-throttle power for each 200 rpm: [[rpm, kW], ...]
+export function powerCurve(laps) {
+  const bins = new Map();
+  for (const lap of laps) for (const s of lap.samples) {
+    if (!(s[KW] > 0) || s[THR] < 0.98 || s[BRK] > 0 || !inGear(s)) continue;
+    const k = Math.round(s[RPM] / 200) * 200;
+    bins.set(k, [...bins.get(k) ?? [], s[KW]]);
+  }
+  return [...bins].filter(b => b[1].length >= 4).map(([rpm, kw]) => [rpm, median(kw)]).sort((a, b) => a[0] - b[0]);
+}
+
+// Revs at which the next gear starts pulling harder than the current one, averaged over the gears used.
+export function shiftPoint(laps, curve) {
+  if (curve.length < 6) return null;
+  const ratios = new Map();
+  for (const lap of laps) for (const s of lap.samples) if (inGear(s) && s[KMH] > 40 && s[THR] > 0.98) ratios.set(s[GEAR], [...ratios.get(s[GEAR]) ?? [], s[RPM] / s[KMH]]);
+  const power = rpm => at(curve, rpm, 1, 0), points = [];
+  for (const [gear, list] of ratios) {
+    const next = ratios.get(gear + 1);
+    if (list.length < 8 || !next || next.length < 8) continue;
+    const drop = median(next) / median(list);
+    // Never better within the revs seen: hold the gear to the top of them.
+    points.push((curve.find(([rpm, kw]) => power(rpm * drop) !== null && power(rpm * drop) >= kw) ?? curve.at(-1))[0]);
+  }
+  return points.length ? points.reduce((a, b) => a + b) / points.length : null;
+}
+
+// Average balance while turning into, through and out of corners. Null where there is too little to judge.
+export function balance(laps) {
+  const parts = { entry: [], middle: [], exit: [] };
+  for (const lap of laps) for (const s of lap.samples) {
+    if (s[BAL] === undefined || Math.abs(s[STEER]) < 0.1 || s[KMH] < 40) continue;
+    parts[s[BRK] > 0.1 ? 'entry' : s[THR] > 0.5 ? 'exit' : 'middle'].push(s[BAL]);
+  }
+  return Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v.length < 20 ? null : v.reduce((a, b) => a + b) / v.length]));
+}
+
+// Fewest-stop plan. Fuel, wear and limit are shares of a full tank or a tyre's life.
+export function racePlan({ laps, lapTime, fuel, wear, limit, pit }) {
+  const stint = Math.min(fuel > 0 ? Math.floor(1 / fuel + 1e-9) : Infinity, wear > 0 ? Math.floor(limit / wear + 1e-9) : Infinity);
+  if (!(laps >= 1) || !(lapTime > 0) || stint < 1) return null;
+  const count = Math.max(1, Math.ceil(laps / stint));
+  const stints = Array.from({ length: count }, (_, i) => Math.floor(laps / count) + (i < laps % count ? 1 : 0));
+  return { stints, stint, fuel: stints.map(n => n * fuel), total: laps * lapTime + (count - 1) * pit };
+}

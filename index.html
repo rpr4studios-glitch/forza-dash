@@ -19,6 +19,7 @@
     <a href="#home">Home</a>
     <a href="#drive" id="nav-drive">Drive</a>
     <a href="#laps">Laps</a>
+    <a href="#insights">Insights</a>
     <a href="#setup">Setup</a>
   </nav>
   <p id="session"></p>
@@ -26,6 +27,7 @@
     <span id="drive-tools">
       <label for="shift-pct">Shift at <input id="shift-pct" type="range" min="70" max="99" step="1"> <output id="shift-out"></output></label>
       <button id="beep" aria-pressed="false">Beep</button>
+      <button id="voice" aria-pressed="false" title="Speaks lap times and fuel or tyre warnings">Engineer</button>
     </span>
     <button id="units" title="Switch units">km/h</button>
   </div>
@@ -53,6 +55,7 @@
         <button id="r-play">Play</button>
         <button id="r-rate" title="Playback speed">1×</button>
         <span id="r-clock"></span>
+        <button id="r-csv" title="Save this lap as a spreadsheet file">CSV</button>
       </div>
     </section>
     <dl class="figures">
@@ -84,17 +87,22 @@
     <div class="delta"><span>Delta to best</span><b id="delta">–</b></div>
     <dl>
       <div><dt>Current</dt><dd id="t-cur">–</dd></div>
+      <div><dt>Predicted</dt><dd id="t-pred">–</dd></div>
       <div><dt>Last</dt><dd id="t-last">–</dd></div>
       <div><dt>Best</dt><dd id="t-best">–</dd></div>
       <div><dt>Lap</dt><dd id="lap">–</dd></div>
       <div><dt>Position</dt><dd id="pos">–</dd></div>
       <div><dt>Fuel</dt><dd id="fuel">–</dd></div>
+      <div><dt>Tyres</dt><dd id="tyre-laps">–</dd></div>
     </dl>
   </section>
 
   <section class="pedals" aria-label="Pedals, last 8 seconds">
     <p><i class="thr"></i>Throttle <i class="brk"></i>Brake</p>
     <canvas id="trace"></canvas>
+  </section>
+  <section class="sectors" aria-label="Sector times, against your best lap">
+    <div><span>Sector 1</span><b>–</b><i>&nbsp;</i></div><div><span>Sector 2</span><b>–</b><i>&nbsp;</i></div><div><span>Sector 3</span><b>–</b><i>&nbsp;</i></div>
   </section>
   <section class="map" aria-label="Track map"><canvas id="map"></canvas></section>
 </main>
@@ -108,9 +116,62 @@
       <p>Time gained or lost by lap B, in seconds (above the line is slower)</p><canvas data-chart="gap"></canvas>
       <p>Throttle</p><canvas data-chart="throttle"></canvas>
       <p>Brake</p><canvas data-chart="brake"></canvas>
+      <h2>Corner by corner</h2>
+      <div class="scroll"><table id="cmp-corners"></table></div>
     </div>
   </section>
   <section id="lap-list"></section>
+</main>
+
+<main id="insights" hidden>
+  <p id="in-empty" hidden>Drive two or three full laps in the same car and track, and your insights will appear here.</p>
+  <div id="in-body" hidden>
+    <label class="pick">Track and car <select id="in-pick"></select></label>
+    <dl class="figures">
+      <div><dt>Best lap</dt><dd id="i-best"></dd></div>
+      <div><dt>Best possible</dt><dd id="i-ideal"></dd></div>
+      <div><dt>Typical lap</dt><dd id="i-typical"></dd></div>
+      <div><dt>Typical gap to best</dt><dd id="i-gap"></dd></div>
+      <div><dt>Clean laps</dt><dd id="i-count"></dd></div>
+    </dl>
+    <section class="card wide" id="focus">
+      <div>
+        <h2>Work on these corners</h2>
+        <p id="focus-note" class="note"></p>
+        <div class="scroll"><table id="focus-table"></table></div>
+      </div>
+      <div class="focus-map"><canvas id="focus-map" role="img" aria-label="Track map with corner numbers"></canvas></div>
+    </section>
+    <section class="card">
+      <h2>Lap times</h2>
+      <p id="trend-note" class="note"></p>
+      <canvas id="trend" role="img" aria-label="Lap times in the order you drove them"></canvas>
+    </section>
+    <section class="card">
+      <h2>Engine power</h2>
+      <p id="power-note" class="note"></p>
+      <canvas id="power" role="img" aria-label="Engine power against revs"></canvas>
+      <button id="use-shift" hidden></button>
+    </section>
+    <section class="card">
+      <h2>Handling</h2>
+      <p id="handling-note" class="note"></p>
+      <dl id="handling"></dl>
+    </section>
+    <section class="card">
+      <h2>Race plan</h2>
+      <p class="note">Filled in from your laps where Forza sent the numbers. Change anything.</p>
+      <form id="plan">
+        <label>Race laps <input name="laps" type="number" min="1" max="999" value="20" inputmode="numeric"></label>
+        <label>Lap time, seconds <input name="lapTime" type="number" min="1" step="0.1" inputmode="decimal"></label>
+        <label>Fuel per lap, % <input name="fuel" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>Tyre wear per lap, % <input name="wear" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label>
+        <label>Change tyres at, % worn <input name="limit" type="number" min="1" max="100" value="70" inputmode="numeric"></label>
+        <label>Time lost per stop, seconds <input name="pit" type="number" min="0" step="1" inputmode="numeric"></label>
+      </form>
+      <p id="plan-out" role="status"></p>
+    </section>
+  </div>
 </main>
 
 <main id="setup" hidden>
