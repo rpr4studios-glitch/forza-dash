@@ -1,3 +1,6 @@
 [
-{"id":"1798264916482-0","date":1798264916482,"trackName":"Le Mans - Circuit International de la Sarthe, Full Circuit","carName":"2023 BMW Team RLL M Hybrid V8 #25","track":100,"car":3913,"carClass":7,"pi":976,"time":224.18594360351562,"rewound":true}
+{"id":"1798264916482-0","date":1798264916482,"trackName":"Le Mans - Circuit International de la Sarthe, Full Circuit","carName":"2023 BMW Team RLL M Hybrid V8 #25","track":100,"car":3913,"carClass":7,"pi":976,"time":224.18594360351562,"rewound":true},
+{"id":"1798274715621-1","date":1798274715621,"trackName":"Daytona Intl Speedway, Sports Car Circuit","carName":"2023 BMW M4 GT3 #96","track":840,"car":3919,"carClass":6,"pi":838,"maxRpm":8499.9951171875,"time":114.19625091552734,"rewound":false},
+{"id":"1798274826781-2","date":1798274826781,"trackName":"Daytona Intl Speedway, Sports Car Circuit","carName":"2023 BMW M4 GT3 #96","track":840,"car":3919,"carClass":6,"pi":838,"maxRpm":8499.9951171875,"time":111.15190887451172,"rewound":false},
+{"id":"1798274939809-3","date":1798274939809,"trackName":"Daytona Intl Speedway, Sports Car Circuit","carName":"2023 BMW M4 GT3 #96","track":840,"car":3919,"carClass":6,"pi":838,"maxRpm":8499.9951171875,"time":112.84208679199219,"rewound":false}
 ]
