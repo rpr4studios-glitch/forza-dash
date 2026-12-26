@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#101312">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Forza Dash">
+<title>Forza Dash</title>
+<meta name="claude:search" content="A sim racing lap viewer for Forza Motorsport. Plays a saved lap back on a track map coloured by speed, with gear, speed, throttle and brake, and overlays two laps to show where time is gained or lost. Dark racing-display look. Also called a telemetry dashboard or lap comparison tool.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="#home">Forza Dash</a>
+  <nav aria-label="Pages">
+    <a href="#home">Home</a>
+    <a href="#drive" id="nav-drive">Drive</a>
+    <a href="#laps">Laps</a>
+    <a href="#setup">Setup</a>
+  </nav>
+  <p id="session"></p>
+  <div class="settings">
+    <span id="drive-tools">
+      <label for="shift-pct">Shift at <input id="shift-pct" type="range" min="70" max="99" step="1"> <output id="shift-out"></output></label>
+      <button id="beep" aria-pressed="false">Beep</button>
+    </span>
+    <button id="units" title="Switch units">km/h</button>
+  </div>
+</header>
+
+<main id="home" hidden>
+  <p id="home-empty" hidden>No laps saved yet. Drive one full lap and it will play back here.</p>
+  <div id="replay" hidden>
+    <section class="stage" aria-label="Track map, coloured by speed">
+      <canvas id="r-line"></canvas><canvas id="r-car"></canvas>
+      <p class="scale"><span id="r-slow"></span><i></i><span id="r-fast"></span></p>
+    </section>
+    <section class="panel">
+      <h1 id="r-time"></h1>
+      <p id="r-track"></p>
+      <p id="r-carname"></p>
+      <div class="live">
+        <div id="r-gear" aria-label="Gear"></div>
+        <div><b id="r-speed"></b> <span id="r-unit"></span><br><b id="r-rpm"></b> <span id="r-rpm-unit"></span></div>
+      </div>
+      <div class="bar"><span>Throttle</span><i><i id="r-thr"></i></i></div>
+      <div class="bar brake"><span>Brake</span><i><i id="r-brk"></i></i></div>
+      <input id="r-seek" type="range" min="0" step="0.01" aria-label="Position in the lap">
+      <div class="play">
+        <button id="r-play">Play</button>
+        <button id="r-rate" title="Playback speed">1×</button>
+        <span id="r-clock"></span>
+      </div>
+    </section>
+    <dl class="figures">
+      <div><dt>Top speed</dt><dd id="f-top"></dd></div>
+      <div><dt>Average speed</dt><dd id="f-avg"></dd></div>
+      <div><dt>Slowest point</dt><dd id="f-min"></dd></div>
+      <div><dt>Flat out</dt><dd id="f-flat"></dd></div>
+      <div><dt>Braking</dt><dd id="f-brake"></dd></div>
+    </dl>
+  </div>
+  <footer id="foot"></footer>
+</main>
+
+<main id="drive" hidden>
+  <div id="revs" aria-hidden="true"></div>
+
+  <section class="tyres" aria-label="Tyres">
+    <div class="tyre" data-i="0"></div><div class="tyre" data-i="1"></div>
+    <div class="tyre" data-i="2"></div><div class="tyre" data-i="3"></div>
+  </section>
+
+  <section class="centre" aria-label="Gear and speed">
+    <div id="gear">N</div>
+    <div class="under"><span><b id="speed">0</b> <span id="speed-unit"></span></span><span><b id="rpm">0</b> rpm</span></div>
+    <p id="coach">Shift feedback appears here</p>
+  </section>
+
+  <section class="times" aria-label="Timing">
+    <div class="delta"><span>Delta to best</span><b id="delta">–</b></div>
+    <dl>
+      <div><dt>Current</dt><dd id="t-cur">–</dd></div>
+      <div><dt>Last</dt><dd id="t-last">–</dd></div>
+      <div><dt>Best</dt><dd id="t-best">–</dd></div>
+      <div><dt>Lap</dt><dd id="lap">–</dd></div>
+      <div><dt>Position</dt><dd id="pos">–</dd></div>
+      <div><dt>Fuel</dt><dd id="fuel">–</dd></div>
+    </dl>
+  </section>
+
+  <section class="pedals" aria-label="Pedals, last 8 seconds">
+    <p><i class="thr"></i>Throttle <i class="brk"></i>Brake</p>
+    <canvas id="trace"></canvas>
+  </section>
+  <section class="map" aria-label="Track map"><canvas id="map"></canvas></section>
+</main>
+
+<main id="laps" hidden>
+  <section id="compare">
+    <h2 id="cmp-title">Pick two laps to compare</h2>
+    <p id="cmp-read" class="legend"></p>
+    <div id="charts" hidden>
+      <p>Speed</p><canvas data-chart="speed"></canvas>
+      <p>Time gained or lost by lap B, in seconds (above the line is slower)</p><canvas data-chart="gap"></canvas>
+      <p>Throttle</p><canvas data-chart="throttle"></canvas>
+      <p>Brake</p><canvas data-chart="brake"></canvas>
+    </div>
+  </section>
+  <section id="lap-list"></section>
+</main>
+
+<main id="setup" hidden>
+  <div>
+    <h1 id="wait-title">Connect your Xbox</h1>
+    <p id="wait-note"></p>
+    <p id="ip-changed" role="status" hidden></p>
+    <p>Start the dashboard program on your computer:</p>
+    <pre>cd ~/Downloads/forza-dash &amp;&amp; npm start</pre>
+    <p>On your Xbox, open <b>Settings &gt; Gameplay &amp; HUD &gt; UDP Race Telemetry</b> and set:</p>
+    <dl>
+      <div><dt>Data Out</dt><dd>On</dd></div>
+      <div><dt>IP Address</dt><dd id="w-ip">Shown on the Drive page at localhost:8088</dd></div>
+      <div><dt>IP Port</dt><dd id="w-port">9876</dd></div>
+      <div><dt>Packet Format</dt><dd>Dash</dd></div>
+    </dl>
+    <p>Then get on track. The Xbox and the computer must be on the same network. A lap counts from the first time you cross the start line, and laps where you rewind are saved but never count as your best.</p>
+  </div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
