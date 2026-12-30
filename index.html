@@ -20,15 +20,17 @@
     <a href="#drive" id="nav-drive">Drive</a>
     <a href="#laps">Laps</a>
     <a href="#insights">Insights</a>
+    <a href="#coaching">Coach</a>
     <a href="#setup">Setup</a>
   </nav>
   <p id="session"></p>
   <div class="settings">
     <span id="drive-tools">
       <label for="shift-pct">Shift at <input id="shift-pct" type="range" min="70" max="99" step="1"> <output id="shift-out"></output></label>
-      <button id="beep" aria-pressed="false">Beep</button>
+      <button id="beep" aria-pressed="false" title="High beep: shift up. Two low beeps, then a long one: brake">Beep</button>
       <button id="voice" aria-pressed="false" title="Speaks lap times and fuel or tyre warnings">Engineer</button>
     </span>
+    <button id="full" title="Full screen (F)" hidden>Full screen</button>
     <button id="units" title="Switch units">km/h</button>
   </div>
 </header>
@@ -71,40 +73,47 @@
 
 <main id="drive" hidden>
   <div id="revs" aria-hidden="true"></div>
-
-  <section class="tyres" aria-label="Tyres">
-    <div class="tyre" data-i="0"></div><div class="tyre" data-i="1"></div>
-    <div class="tyre" data-i="2"></div><div class="tyre" data-i="3"></div>
-  </section>
-
-  <section class="centre" aria-label="Gear and speed">
-    <div id="gear">N</div>
-    <div class="under"><span><b id="speed">0</b> <span id="speed-unit"></span></span><span><b id="rpm">0</b> rpm</span></div>
-    <p id="coach">Shift feedback appears here</p>
-  </section>
-
-  <section class="times" aria-label="Timing">
-    <div class="delta"><span>Delta to best</span><b id="delta">–</b></div>
+  <div class="lcd">
+  <canvas id="tach" aria-hidden="true"></canvas>
+  <section class="times" aria-label="Speed and lap times">
+    <div class="big"><b id="speed">0</b><span id="speed-unit"></span></div>
     <dl>
       <div><dt>Current</dt><dd id="t-cur">–</dd></div>
       <div><dt>Predicted</dt><dd id="t-pred">–</dd></div>
       <div><dt>Last</dt><dd id="t-last">–</dd></div>
       <div><dt>Best</dt><dd id="t-best">–</dd></div>
+    </dl>
+  </section>
+  <section class="centre" aria-label="Gear">
+    <i id="near" aria-hidden="true"></i>
+    <div id="gear">N</div>
+    <p id="coach">Shift feedback appears here</p>
+  </section>
+  <section class="times race" aria-label="Gap to best lap, and race">
+    <div class="big"><b id="delta">–</b><span>to best</span></div>
+    <dl>
       <div><dt>Lap</dt><dd id="lap">–</dd></div>
       <div><dt>Position</dt><dd id="pos">–</dd></div>
       <div><dt>Fuel</dt><dd id="fuel">–</dd></div>
       <div><dt>Tyres</dt><dd id="tyre-laps">–</dd></div>
     </dl>
   </section>
-
-  <section class="pedals" aria-label="Pedals, last 8 seconds">
-    <p><i class="thr"></i>Throttle <i class="brk"></i>Brake</p>
-    <canvas id="trace"></canvas>
+  <section class="tyres" aria-label="Tyres">
+    <div class="tyre" data-i="0"></div><div class="tyre" data-i="1"></div>
+    <div class="tyre" data-i="2"></div><div class="tyre" data-i="3"></div>
   </section>
   <section class="sectors" aria-label="Sector times, against your best lap">
     <div><span>Sector 1</span><b>–</b><i>&nbsp;</i></div><div><span>Sector 2</span><b>–</b><i>&nbsp;</i></div><div><span>Sector 3</span><b>–</b><i>&nbsp;</i></div>
   </section>
+  <section class="pedals" aria-label="Pedals, last 8 seconds">
+    <p><i class="thr"></i>Throttle <i class="brk"></i>Brake</p>
+    <canvas id="trace"></canvas>
+  </section>
   <section class="map" aria-label="Track map"><canvas id="map"></canvas></section>
+  </div>
+  <ul class="lamps" aria-label="Warning lights">
+    <li id="w-fuel">Fuel</li><li id="w-wear">Tyre wear</li><li id="w-hot">Tyres hot</li><li id="w-cold">Tyres cold</li><li id="w-slip">Sliding</li>
+  </ul>
 </main>
 
 <main id="laps" hidden>
@@ -170,6 +179,22 @@
         <label>Time lost per stop, seconds <input name="pit" type="number" min="0" step="1" inputmode="numeric"></label>
       </form>
       <p id="plan-out" role="status"></p>
+    </section>
+  </div>
+</main>
+
+<main id="coaching" hidden>
+  <p id="co-empty" hidden>Drive one full lap and your 3D track and braking points will appear here.</p>
+  <div id="co-body" hidden>
+    <section class="stage">
+      <canvas id="co-map" tabindex="0" role="img" aria-label="3D track map with braking points. Arrow keys turn it, plus and minus zoom."></canvas>
+      <div class="views"><button id="co-out">Whole track</button><button id="co-top">From above</button></div>
+      <p class="scale keys"><i class="brk"></i>Braking <i class="thr"></i>Flat out <i class="lift"></i>In between <span id="co-height"></span></p>
+    </section>
+    <section class="panel plan">
+      <label class="pick">Track and car <select id="co-pick"></select></label>
+      <p id="co-note"></p>
+      <ol id="co-list"></ol>
     </section>
   </div>
 </main>

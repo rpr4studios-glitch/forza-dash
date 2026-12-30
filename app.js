@@ -1,4 +1,4 @@
-import { at, rowIndex, D, T, KMH, THR, BRK, GEAR, X, Z, RPM, corners, pass, reasons, thirds, powerCurve, shiftPoint, balance, racePlan, median, isClean } from './interp.js';
+import { at, rowIndex, D, T, KMH, THR, BRK, GEAR, X, Z, RPM, corners, pass, reasons, thirds, powerCurve, shiftPoint, balance, racePlan, median, isClean, coachPlan, Y } from './interp.js';
 
 const $ = id => document.getElementById(id);
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -38,13 +38,13 @@ $('beep').onclick = () => {
   $('beep').setAttribute('aria-pressed', beepOn);
   if (beepOn) beep();
 };
-function beep() {
+function beep(pitch = 1250, length = 0.1) {
   const o = audio.createOscillator(), g = audio.createGain();
-  o.frequency.value = 1250;
+  o.frequency.value = pitch;
   g.gain.setValueAtTime(0.25, audio.currentTime);
-  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.1);
+  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + length);
   o.connect(g).connect(audio.destination);
-  o.start(); o.stop(audio.currentTime + 0.1);
+  o.start(); o.stop(audio.currentTime + length);
 }
 
 // The race engineer: speaks lap times, and warns once when fuel or tyres are nearly gone.
@@ -75,7 +75,7 @@ function warnPit(p) {
 // ---- pages
 // The same files run on the computer beside the Xbox and as a website. Only the first has live data.
 const live = await getJson('info').then(() => true, () => false);
-const pages = live ? ['home', 'drive', 'laps', 'insights', 'setup'] : ['home', 'laps', 'insights', 'setup'];
+const pages = live ? ['home', 'drive', 'laps', 'insights', 'coaching', 'setup'] : ['home', 'laps', 'insights', 'coaching', 'setup'];
 $('nav-drive').hidden = !live;
 let tab;
 function route() {
@@ -83,6 +83,7 @@ function route() {
   tab = pages.includes(name) ? name : live ? 'drive' : 'home';
   for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === `#${tab}`);
   $('drive-tools').hidden = $('session').hidden = tab !== 'drive';
+  $('full').hidden = tab !== 'drive' || !document.fullscreenEnabled;
   if (tab !== 'home') setPlaying(false);
   showPage();
   refresh();
@@ -94,7 +95,7 @@ const HISTORY_MS = 8000;
 // Drive shows the setup steps until the Xbox is sending.
 function showPage() {
   const waiting = tab === 'drive' && (data === null || !connected);
-  for (const p of ['home', 'drive', 'laps', 'insights', 'setup']) $(p).hidden = p !== (waiting ? 'setup' : tab);
+  for (const p of ['home', 'drive', 'laps', 'insights', 'coaching', 'setup']) $(p).hidden = p !== (waiting ? 'setup' : tab);
   $('wait-title').textContent = waiting ? waitTitle : 'Connect your Xbox';
   $('wait-note').textContent = waiting ? waitNote : live ? '' : 'Live driving runs on your own computer, because the Xbox only sends its data over your home network. This website shows the laps you have saved.';
 }
@@ -106,7 +107,7 @@ function checkSilence() {
   if (data === null || performance.now() - lastData < 3000) return;
   data = null;
   dirty = false;
-  document.body.classList.remove('shift');
+  document.body.classList.remove('shift', 'brake');
   waitTitle = 'Lost the Xbox';
   waitNote = 'Data stopped arriving. If the Xbox is still on, check the address below.';
   showPage();
@@ -124,7 +125,14 @@ async function loadInfo() {
   } catch (e) { console.error(e); return []; }
 }
 
-for (let i = 0; i < 30; i++) $('revs').append(el('i', { className: i >= 22 ? 'near' : '' }));
+for (let i = 0; i < 15; i++) { const led = el('i'); led.style.setProperty('--i', i); $('revs').append(led); }
+
+// ---- full screen, for using the computer as the car's display
+const isFull = () => !!document.fullscreenElement;
+const toggleFull = () => (isFull() ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(console.error);
+$('full').onclick = toggleFull;
+addEventListener('keydown', e => { if (e.key === 'f' && tab === 'drive' && document.fullscreenEnabled && !e.metaKey && !e.ctrlKey && !e.altKey) toggleFull(); });
+document.addEventListener('fullscreenchange', () => refresh());
 const tyres = [...document.querySelectorAll('.tyre')].map((box, i) => {
   const temp = el('b'), wear = el('span'), slide = el('span', { className: 'slide' });
   box.append(el('span', {}, ['Front left', 'Front right', 'Rear left', 'Rear right'][i]), temp, wear, slide);
@@ -136,6 +144,10 @@ const sectorBoxes = [...document.querySelectorAll('.sectors div')];
 if (live) {
 const events = new EventSource('events');
 events.addEventListener('data', e => {
+  if (data === null) {
+    document.body.classList.add('start'); // the lights sweep once, as when a car is switched on
+    setTimeout(() => document.body.classList.remove('start'), 1600);
+  }
   if (data === null) loadInfo().then(ips => { if (ips.length) { store('xboxIp', ips[0]); $('ip-changed').hidden = true; } });
   data = JSON.parse(e.data);
   lastData = performance.now();
@@ -146,6 +158,7 @@ events.addEventListener('data', e => {
   if (shifting && !wasShifting && beepOn) beep(); // here, not on redraw, so it is never late
   wasShifting = shifting;
   if (voiceOn && data.raceOn) warnPit(data);
+  if (data.raceOn) watchBraking(data);
   if ($('drive').hidden && tab === 'drive') showPage();
   dirty = true;
 });
@@ -159,7 +172,7 @@ events.addEventListener('format', e => {
 events.addEventListener('lap', e => {
   const lap = JSON.parse(e.data);
   laps.push(lap); sayLap(lap); listLaps(); mapKey = '';
-  if (tab === 'insights' || (tab === 'home' && !replay)) refresh();
+  if (['insights', 'coaching'].includes(tab) || (tab === 'home' && !replay)) refresh();
 });
 events.onopen = () => { connected = true; waitTitle = 'Waiting for Forza'; showPage(); loadLaps(); };
 events.onerror = () => { connected = false; waitTitle = 'The dashboard program has stopped'; showPage(); };
@@ -174,18 +187,20 @@ const tempWord = { cold: 'cold', good: '', hot: 'hot' };
 
 function render() {
   const p = data;
-  if (!p.raceOn) { document.body.classList.remove('shift'); $('session').textContent = 'Paused or in menus'; return; }
+  document.body.classList.toggle('idle', !p.raceOn);
+  if (!p.raceOn) { document.body.classList.remove('shift', 'brake'); $('session').textContent = 'Paused or in menus'; return; }
   document.body.classList.toggle('shift', isShifting(p));
-  // The bar starts at half revs so the useful range fills the screen.
-  const target = p.maxRpm * shiftPct / 100, from = p.maxRpm * 0.5;
-  const lit = Math.max(0, (p.rpm - from) / (target - from)) * 30;
+  // The lights only cover the last quarter before the shift point, as in a race car.
+  const target = p.maxRpm * shiftPct / 100, from = target * 0.75;
+  const lit = Math.max(0, (p.rpm - from) / (target - from)) * 15;
   [...$('revs').children].forEach((seg, i) => seg.classList.toggle('on', i < lit));
   $('gear').textContent = p.gear === 0 ? 'R' : p.gear > 10 ? 'N' : p.gear;
   $('speed').textContent = Math.round(speed(p.kmh));
-  $('rpm').textContent = Math.round(p.rpm);
+  drawTach(p, target);
 
-  if (p.shift && p.shift.n !== seenShift) {
-    seenShift = p.shift.n;
+  const newShift = p.shift && p.shift.n !== seenShift;
+  if (newShift) seenShift = p.shift.n;
+  if (showBraking(p)) { /* braking matters more than how the last shift went */ } else if (newShift) {
     const off = p.shift.rpm / p.maxRpm * 100 - shiftPct;
     const verdict = off < -4 ? 'early' : off > 4 ? 'late' : 'good';
     $('coach').className = verdict;
@@ -209,6 +224,12 @@ function render() {
   $('lap').textContent = p.lap + 1;
   $('pos').textContent = p.position || '–';
   $('fuel').textContent = p.fuelLaps === null ? `${Math.round(p.fuel * 100)}%` : `${p.fuelLaps.toFixed(1)} laps`;
+  const kinds = p.tempF.map(tempClass), lamp = (id, on) => $(id).classList.toggle('on', on);
+  lamp('w-fuel', p.fuelLaps === null ? p.fuel < 0.1 : p.fuelLaps < 2);
+  lamp('w-wear', p.tyreLaps == null ? Math.max(...p.wear) > 0.7 : p.tyreLaps < 2);
+  lamp('w-hot', kinds.includes('hot'));
+  lamp('w-cold', kinds.includes('cold'));
+  lamp('w-slip', p.slip.some(v => Math.abs(v) > 1));
   $('tyre-laps').textContent = p.tyreLaps == null ? '–' : `${p.tyreLaps.toFixed(1)} laps`;
   sectorBoxes.forEach((box, i) => {
     const s = p.sectors?.[i], [, value, gap] = box.children;
@@ -236,6 +257,26 @@ function line(g, points, stroke) {
   g.beginPath();
   for (const [x, y] of points) g.lineTo(x, y);
   g.stroke();
+}
+// Rev counter: a bar that grows towards the top end, with the shift point marked.
+function drawTach(p, target) {
+  const { g, w, h } = canvas($('tach'));
+  if (!(p.maxRpm > 0)) return;
+  const pad = 16, base = h - Math.max(18, h * 0.24), x = v => pad + v / p.maxRpm * (w - 2 * pad);
+  const top = v => base - (base - 6) * Math.min(1, 0.3 + v / p.maxRpm * 1.1);
+  const step = 100, gap = w > 700 ? 2 : 1;
+  for (let v = 0; v < p.maxRpm; v += step) {
+    const on = v < p.rpm;
+    g.fillStyle = v >= target ? (on ? color.bad : '#4a1d1a') : on ? color.ink : '#1c2223';
+    g.fillRect(x(v), top(v), Math.max(1, x(v + step) - x(v) - gap), base - top(v));
+  }
+  g.font = `700 ${Math.max(13, h * 0.17)}px ${css('--num')}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  for (let k = 0; k * 1000 <= p.maxRpm; k++) { g.fillStyle = k * 1000 >= target ? color.bad : color.dim; g.fillText(k, x(k * 1000), h - 4); }
+  g.font = `700 ${Math.max(20, h * 0.36)}px ${css('--num')}`; g.textAlign = 'left'; g.fillStyle = color.ink;
+  const text = `${Math.round(p.rpm)}`;
+  g.fillText(text, pad, Math.max(20, h * 0.36));
+  const after = g.measureText('00000').width;
+  g.font = `${Math.max(12, h * 0.13)}px "Avenir Next", sans-serif`; g.fillStyle = color.dim; g.fillText('rpm', pad + after + 6, Math.max(20, h * 0.36));
 }
 function drawTrace() {
   const { g, w, h } = canvas($('trace'));
@@ -272,8 +313,60 @@ function drawMap(p) {
   }
   const to = fit(mapLap.samples, w, h, 8);
   line(g, [...mapLap.samples, mapLap.samples[0]].map(s => to(s[X], s[Z])), color.dim);
+  g.fillStyle = color.bad;
+  for (const c of brakePlan?.corners ?? []) if (c.kind) { g.beginPath(); g.arc(...to(at(brakePlan.ref.samples, c.mark, X), at(brakePlan.ref.samples, c.mark, Z)), 3, 0, 7); g.fill(); }
   g.fillStyle = color.warn;
   g.beginPath(); g.arc(...to(p.x, p.z), 6, 0, 7); g.fill();
+}
+
+// ---- live braking coach, for the track and car being driven
+const CUE_M = 250;
+let brakeKey = '', brakePlan = null, next = null; // next: the corner ahead, how much of the countdown has sounded, and where the driver braked
+async function loadBraking(key) {
+  const mine = laps.filter(l => comboKey(l) === key).slice(-40), first = !brakeKey.startsWith(`${key}|`);
+  brakeKey = `${key}|${mine.length}`;
+  if (first) brakePlan = next = null;
+  const wanted = brakeKey;
+  try {
+    const found = coachPlan(await Promise.all(mine.map(l => fullLap(l.id))));
+    if (brakeKey !== wanted) return; // another car or lap arrived meanwhile
+    brakePlan = found;
+    const top = found?.corners.filter(c => c.focus).sort((a, b) => b.lost - a.lost)[0];
+    if (top && !first) say(`Corner ${top.n}. ${tip(top)}`);
+  } catch (e) { console.error(e); }
+}
+// Runs on every packet, not on every redraw, so the beeps are never late.
+function watchBraking(p) {
+  const key = comboKey(p);
+  if (brakeKey !== `${key}|${Math.min(40, laps.filter(l => comboKey(l) === key).length)}`) loadBraking(key);
+  const d = p.lapDist, c = d == null ? null : brakePlan?.corners.find(c => c.kind && d < c.apex);
+  if (!c) { next = null; return; }
+  if (next?.c !== c || d < next.d - 5) next = { c, sounded: 0, off: null, was: next?.was ?? 0, result: d < (next?.d ?? 0) - 5 ? null : next?.result }; // also after a rewind
+  next.d = d;
+  const left = c.mark - d, on = p.brake > 0.1;
+  if (on && !next.was && next.off === null && left < 150) {
+    next.off = Math.round(d - c.mark);
+    next.result = { n: c.n, off: next.off, until: performance.now() + 4000 };
+  }
+  next.was = on;
+  const seconds = left / Math.max(10, p.kmh / 3.6), due = seconds <= 0 ? 3 : seconds <= 0.5 ? 2 : seconds <= 1 ? 1 : 0;
+  if (beepOn && next.off === null && due > next.sounded && left > -30) due === 3 ? beep(880, 0.35) : beep(520);
+  next.sounded = Math.max(next.sounded, due);
+}
+// Fills the line under the gear while there is something to say about braking.
+function showBraking() {
+  const left = next ? next.c.mark - next.d : Infinity, waiting = next && next.off === null && left < CUE_M, now = waiting && left <= 0 && left > -60;
+  document.body.classList.toggle('brake', !!now);
+  $('near').style.setProperty('--left', waiting && left > 0 ? left / CUE_M : 0);
+  const r = next?.result, fresh = r && performance.now() < r.until;
+  if (waiting && left > -60) { $('coach').className = 'cue'; $('coach').textContent = now ? 'Brake' : `Corner ${next.c.n}: brake in ${Math.ceil(left / 10) * 10} m`; return true; }
+  if (fresh) {
+    $('coach').className = `cue ${Math.abs(r.off) <= 5 ? 'good' : 'late'}`;
+    $('coach').textContent = `Corner ${r.n}: ${Math.abs(r.off) <= 5 ? 'braked on the mark' : `braked ${Math.abs(r.off)} m ${r.off < 0 ? 'early' : 'late'}`}`;
+    return true;
+  }
+  if ($('coach').classList.contains('cue')) { $('coach').className = ''; $('coach').textContent = ''; }
+  return false;
 }
 (function frame() {
   if (dirty && tab === 'drive') { dirty = false; render(); }
@@ -411,24 +504,31 @@ function fillTable(table, head, rows) {
 // ---- insights
 let combo = null, loadedFor = '', set = [], turnMap = [], trendHover = null, powerHover = null, curve = [], bestShift = null;
 const comboKey = l => `${l.track}|${l.car}`;
-$('in-pick').onchange = e => { combo = e.target.value; refresh(); };
-async function drawInsights() {
-  $('in-empty').hidden = laps.length > 0;
-  $('in-body').hidden = !laps.length;
-  if (!laps.length) return;
+$('in-pick').onchange = $('co-pick').onchange = e => { combo = e.target.value; refresh(); };
+// Loads the laps for the chosen track and car. False when there is nothing to draw.
+async function loadSet(empty, body, pick, note) {
+  $(empty).hidden = laps.length > 0;
+  $(body).hidden = !laps.length;
+  if (!laps.length) return false;
   const newest = [...laps].sort((a, b) => b.date - a.date), groups = Map.groupBy(newest, comboKey);
   if (!groups.has(combo)) combo = comboKey(newest[0]);
-  $('in-pick').replaceChildren(...[...groups].map(([key, g]) => el('option', { value: key, selected: key === combo, textContent: `${g[0].trackName}, ${g[0].carName} (${g.length})` })));
+  $(pick).replaceChildren(...[...groups].map(([key, g]) => el('option', { value: key, selected: key === combo, textContent: `${g[0].trackName}, ${g[0].carName} (${g.length})` })));
   // shortcut: the newest 40 laps are enough for advice and keep this quick on phones, move the sums to the computer if that changes
   const wanted = groups.get(combo).slice(0, 40).reverse(), key = wanted.map(l => l.id).join();
   if (key !== loadedFor) {
     let full;
-    try { full = await Promise.all(wanted.map(l => fullLap(l.id))); } catch (e) { console.error(e); setText('focus-note', 'Could not load these laps. Try refreshing the page.'); return; }
-    if (combo !== comboKey(full[0]) || key === loadedFor) return; // another car was picked meanwhile
-    loadedFor = key; set = full; trendHover = powerHover = null;
-    curve = powerCurve(set); bestShift = shiftPoint(set, curve);
-    fillPlan();
+    try { full = await Promise.all(wanted.map(l => fullLap(l.id))); } catch (e) { console.error(e); setText(note, 'Could not load these laps. Try refreshing the page.'); return false; }
+    if (combo !== comboKey(full[0])) return false; // another car was picked meanwhile
+    if (key !== loadedFor) {
+      loadedFor = key; set = full; trendHover = powerHover = null;
+      curve = powerCurve(set); bestShift = shiftPoint(set, curve);
+      fillPlan();
+    }
   }
+  return true;
+}
+async function drawInsights() {
+  if (!await loadSet('in-empty', 'in-body', 'in-pick', 'focus-note')) return;
   showFigures(); showFocus(); drawTrend(); drawPower(); showHandling(); showPlan();
 }
 const clean = () => set.filter(isClean);
@@ -561,6 +661,166 @@ function showPlan() {
   ].join('\n'));
 }
 
+// ---- coach page: the track in 3D with a post at every braking point
+let coaching = null, coachSet = null, road = [], home = null, cam = null, chosen = null, flight = 0;
+const tip = c => {
+  const by = Math.round(Math.abs(c.mark - c.usual));
+  return { learn: 'Copy this point every lap.',
+    match: `Brake ${by} m ${c.mark > c.usual ? 'later' : 'earlier'} than usual. Your quickest time here did.`,
+    later: 'Try braking 5 m later. You are steady here and later is untested.',
+    steady: `Brake at the mark every lap. Yours vary by ${Math.round(c.spread)} m.`,
+    hold: 'Keep braking here.' }[c.kind] ?? 'No braking needed.';
+};
+async function drawCoaching() {
+  if (!await loadSet('co-empty', 'co-body', 'co-pick', 'co-note')) return;
+  if (coachSet !== set) {
+    coachSet = set; coaching = coachPlan(set); chosen = null;
+    const s = coaching.ref.samples, tall = [coaching.ref, ...set].find(l => l.samples[0][Y] !== undefined);
+    // Laps from before height was recorded borrow it from a newer lap of the same track.
+    const y = tall ? s.map(r => at(tall.samples, r[D], Y) ?? tall.samples.at(-1)[Y]) : s.map(() => 0), low = Math.min(...y);
+    const span = k => [Math.min(...s.map(r => r[k])), Math.max(...s.map(r => r[k]))], [x0, x1] = span(X), [z0, z1] = span(Z);
+    const size = Math.max(x1 - x0, z1 - z0), rise = Math.max(...y) - low;
+    const lift = rise > 1 ? Math.max(1, Math.min(10, Math.round(size * 0.07 / rise))) : 1; // hills are tiny beside the length of a track
+    road = s.map((r, i) => ({ d: r[D], x: r[X], z: r[Z], y: (y[i] - low) * lift, c: r[BRK] > 0.1 ? color.bad : r[THR] > 0.9 ? color.good : color.warn }));
+    home = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: 0, r: size * 0.62, yaw: x1 - x0 > z1 - z0 ? 0.35 : 1.2, pitch: 0.62 };
+    cam = { ...home };
+    setText('co-height', !tall ? 'Flat for now: your next lap here records the hills.' : lift > 1 ? `Hills drawn ${lift}× taller` : '');
+  }
+  const { corners: list, count } = coaching, work = list.filter(c => c.focus).sort((a, b) => b.lost - a.lost);
+  setText('co-note', count < 3 ? `${count ? `${count} clean lap${count > 1 ? 's' : ''} here` : 'No clean laps here yet, so these marks come from a lap with a rewind or pit stop'}. Drive three without a rewind and the coach starts moving your braking points.`
+    : work.length ? 'Work on the highlighted corners first. The marks move at most 10 m at a time, after each clean lap.' : 'Every mark is at your best point. Now work on getting to full throttle sooner.');
+  $('co-list').replaceChildren(...[...work, ...list.filter(c => !c.focus)].map(c => {
+    const s = coaching.ref.samples;
+    const b = el('button', { className: c.focus ? 'focus' : '', onclick: () => choose(c) }, el('b', { textContent: c.n }), el('strong', { textContent: tip(c) }),
+      el('span', { textContent: c.kind ? `Brake ${Math.round(c.apex - c.mark)} m before the slowest point, at about ${Math.round(speed(at(s, c.mark, KMH)))} ${unit()}. Slow to ${Math.round(speed(c.slowest))}.` : `Slowest point ${Math.round(speed(c.slowest))} ${unit()}.` }));
+    b.setAttribute('aria-pressed', c === chosen);
+    return el('li', {}, b);
+  }));
+  drawRoad();
+}
+const roadAt = d => road[Math.max(0, Math.min(road.length - 1, rowIndex(road, d, 'd')))];
+function choose(c) {
+  chosen = c;
+  const i = [...$('co-list').children].findIndex(li => li.querySelector('b').textContent === `${c.n}`);
+  [...$('co-list').children].forEach((li, k) => li.firstChild.setAttribute('aria-pressed', k === i));
+  const from = roadAt(c.kind ? c.mark : c.from), to = roadAt(c.apex);
+  // Looks along the road towards the corner, from behind the braking point.
+  fly({ x: (from.x + to.x) / 2, z: (from.z + to.z) / 2, y: (from.y + to.y) / 2, r: Math.max(110, Math.hypot(to.x - from.x, to.z - from.z) * 0.95), yaw: Math.atan2(to.x - from.x, to.z - from.z), pitch: 0.5 });
+  if (innerWidth <= 760) $('co-map').scrollIntoView({ block: 'nearest' });
+}
+function fly(goal) {
+  const start = { ...cam }, began = performance.now(), mine = ++flight, length = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 700;
+  const turn = Math.atan2(Math.sin(goal.yaw - start.yaw), Math.cos(goal.yaw - start.yaw)); // the short way round
+  (function move() {
+    if (mine !== flight) return;
+    const t = length ? Math.min(1, (performance.now() - began) / length) : 1, e = t * t * (3 - 2 * t);
+    for (const k of ['x', 'y', 'z', 'pitch']) cam[k] = start[k] + (goal[k] - start[k]) * e;
+    cam.r = start.r * (goal.r / start.r) ** e; cam.yaw = start.yaw + turn * e;
+    drawRoad();
+    if (t < 1) requestAnimationFrame(move);
+  })();
+}
+$('co-out').onclick = () => fly(home);
+$('co-top').onclick = () => fly({ ...cam, pitch: Math.PI / 2 });
+
+function drawRoad() {
+  const { g, w, h } = canvas($('co-map'));
+  if (!w || !h || !road.length) return;
+  const f = Math.min(w, h) * 0.9, sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw), sp = Math.sin(cam.pitch), cp = Math.cos(cam.pitch), back = cam.r * 1.7, near = cam.r * 0.05;
+  const see = (x, y, z) => { // [screen x, screen y, depth], or null behind the camera
+    const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z, ahead = dx * sy + dz * cy, depth = back + ahead * cp - dy * sp;
+    return depth < near ? null : [w / 2 + (dx * cy - dz * sy) * f / depth, h / 2 - (ahead * sp + dy * cp) * f / depth, depth];
+  };
+  const shape = (points, fill) => { g.fillStyle = fill; g.beginPath(); for (const p of points) g.lineTo(p[0], p[1]); g.closePath(); g.fill(); g.strokeStyle = fill; g.lineWidth = 0.7; g.stroke(); }; // the outline closes the seams between pieces
+
+  // Ground grid, so that height and distance can be judged
+  const cell = 10 ** Math.floor(Math.log10(home.r)) / 2, edge = home.r * 1.1, x0 = Math.floor((home.x - edge) / cell), x1 = Math.ceil((home.x + edge) / cell), z0 = Math.floor((home.z - edge) / cell), z1 = Math.ceil((home.z + edge) / cell);
+  g.lineWidth = 1; g.strokeStyle = '#262d2a'; g.beginPath();
+  const join = (a, b) => { if (a && b) { g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); } };
+  for (let i = x0; i <= x1; i++) for (let k = z0; k <= z1; k++) {
+    const p = see(i * cell, 0, k * cell);
+    if (i < x1) join(p, see((i + 1) * cell, 0, k * cell));
+    if (k < z1) join(p, see(i * cell, 0, (k + 1) * cell));
+  }
+  g.stroke();
+
+  // A raised road with solid sides, 24 m wide up close and wider from far away so that it still reads as a road.
+  // shortcut: Forza sends only the car's position, so the width is drawn and not measured; the coloured line is where you drove
+  const half = Math.max(12, back / f * 13), base = half, n = road.length, closed = Math.hypot(road[0].x - road[n - 1].x, road[0].z - road[n - 1].z) < 150;
+  const wrap = i => road[closed ? (i + n) % n : Math.max(0, Math.min(n - 1, i))];
+  const reach = Math.max(1, Math.round(half / ((road[n - 1].d - road[0].d) / n || 1))); // a direction averaged over the road's width keeps tight corners from folding
+  const eyeX = cam.x - sy * cp * back, eyeZ = cam.z - cy * cp * back;
+  const slice = (r, i) => {
+    const a = wrap(i - reach), b = wrap(i + reach), l = Math.hypot(b.x - a.x, b.z - a.z) || 1, ox = (b.z - a.z) / l, oz = -(b.x - a.x) / l;
+    const side = (k, y = r.y + base) => see(r.x + ox * half * k, y, r.z + oz * half * k), facing = (eyeX - r.x) * ox + (eyeZ - r.z) * oz > 0 ? 1 : -1;
+    return { mid: side(0), l: side(-1), r: side(1), il: side(-0.9), ir: side(0.9), a: side(-0.2), b: side(0.2), foot: [side(-1, 0), side(1, 0)], facing, light: Math.round(20 + 16 * Math.abs(ox)) };
+  };
+  const edges = road.map(slice), pieces = [];
+  const whole = e => e.mid && e.l && e.r && e.il && e.ir && e.a && e.b && e.foot[0] && e.foot[1];
+  for (let i = 0; i < n - (closed ? 0 : 1); i++) {
+    const p = edges[i], q = edges[(i + 1) % n];
+    if (whole(p) && whole(q)) pieces.push([p.mid[2] + q.mid[2], p, q, road[i].c]);
+  }
+  pieces.sort((a, b) => b[0] - a[0]);
+  for (const [, p, q, c] of pieces) {
+    const right = p.facing > 0; // only the side towards the viewer can be seen
+    shape(right ? [p.r, q.r, q.foot[1], p.foot[1]] : [p.l, q.l, q.foot[0], p.foot[0]], `hsl(155 12% ${p.light}%)`);
+    shape([p.l, q.l, q.r, p.r], '#3d4441');
+    shape([p.l, q.l, q.il, p.il], '#d5dcd7');
+    shape([p.r, q.r, q.ir, p.ir], '#d5dcd7');
+    shape([p.a, q.a, q.b, p.b], c);
+  }
+  const across = (d, stroke, width) => { const e = edges[road.indexOf(roadAt(d))]; if (e.l && e.r) { g.lineWidth = width; line(g, [e.l, e.r], stroke); } };
+  across(road[0].d, '#f4f6f2', 4);
+  for (const c of coaching.corners) if (c.kind) across(c.mark, c === chosen ? color.bad : c.focus ? color.warn : '#aab4ad', c.focus || c === chosen ? 5 : 3);
+
+  // Posts and labels sit on top, so that a hill never hides a braking point.
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const close = cam.r < home.r * 0.45, tall = cam.r * 0.13;
+  const post = (d, stroke, up, label, wide) => {
+    const r = roadAt(d), foot = see(r.x, r.y + base, r.z), head = see(r.x, r.y + base + up, r.z);
+    if (!foot || !head) return;
+    g.lineWidth = 3; line(g, [foot, head], stroke);
+    // From above a post has no length, so its label is pushed clear of the road.
+    const y = Math.min(head[1], foot[1] - 22);
+    g.font = '600 13px "Avenir Next", sans-serif';
+    const half = wide ? g.measureText(label).width / 2 + 8 : 11;
+    g.beginPath(); g.roundRect(head[0] - half, y - 11, half * 2, 22, wide ? 4 : 11); g.fillStyle = stroke; g.fill();
+    g.fillStyle = '#101312'; g.fillText(label, head[0], y + 1);
+  };
+  for (const c of [...coaching.corners].sort((a, b) => a.focus - b.focus)) {
+    if (c === chosen && close) continue;
+    post(c.kind ? c.mark : c.apex, c.focus ? color.warn : '#aab4ad', tall * 0.6, `${c.n}`);
+  }
+  if (chosen && close) {
+    const c = chosen;
+    post(c.apex, '#aab4ad', tall * 0.5, `Slowest, ${Math.round(speed(c.slowest))} ${unit()}`, true);
+    if (c.kind) {
+      if (Math.abs(c.usual - c.mark) >= 4) post(c.usual, '#aab4ad', tall * 0.5, 'Your usual', true);
+      post(c.mark, color.bad, tall * 1.15, `Corner ${c.n}: brake here`, true);
+    }
+  }
+}
+// Drag to turn, two fingers or the wheel to zoom.
+const fingers = new Map();
+const zoom = by => { flight++; cam.r = Math.max(60, Math.min(home.r * 1.6, cam.r * by)); drawRoad(); };
+const turn = (yaw, pitch) => { flight++; cam.yaw += yaw; cam.pitch = Math.max(0.12, Math.min(Math.PI / 2, cam.pitch + pitch)); drawRoad(); };
+const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; };
+$('co-map').onpointerdown = e => { $('co-map').setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.offsetX, e.offsetY]); };
+$('co-map').onpointermove = e => {
+  const was = fingers.get(e.pointerId);
+  if (!was) return;
+  const before = fingers.size === 2 && spread();
+  fingers.set(e.pointerId, [e.offsetX, e.offsetY]);
+  if (before) zoom(before / spread()); else if (fingers.size === 1) turn((e.offsetX - was[0]) * -0.006, (e.offsetY - was[1]) * 0.005);
+};
+$('co-map').onpointerup = $('co-map').onpointercancel = e => fingers.delete(e.pointerId);
+$('co-map').addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0015)); }, { passive: false });
+$('co-map').onkeydown = e => {
+  const act = { ArrowLeft: () => turn(0.12, 0), ArrowRight: () => turn(-0.12, 0), ArrowUp: () => turn(0, 0.08), ArrowDown: () => turn(0, -0.08), '+': () => zoom(0.85), '=': () => zoom(0.85), '-': () => zoom(1.18) }[e.key];
+  if (act) { e.preventDefault(); act(); }
+};
+
 // ---- replay
 let replay = null, clock = 0, playing = false, rate = 1, tick = 0, toCar = null;
 const speedRamp = ['#0f4a96', '#1757ac', '#2370cd', '#338ced', '#6aabf1', '#9dc8f7', '#cce3fd']; // slow to fast
@@ -581,7 +841,7 @@ function setPlaying(on) {
 $('r-play').onclick = () => { if (clock >= replay.samples.at(-1)[T]) clock = 0; setPlaying(!playing); };
 $('r-rate').onclick = () => { rate = rate === 8 ? 1 : rate * 2; setText('r-rate', `${rate}×`); };
 $('r-csv').onclick = () => {
-  const rows = [['distance_m', 'time_s', 'speed_kmh', 'throttle', 'brake', 'gear', 'x', 'z', 'rpm', 'steering', 'power_kw', 'balance'].slice(0, replay.samples[0].length), ...replay.samples];
+  const rows = [['distance_m', 'time_s', 'speed_kmh', 'throttle', 'brake', 'gear', 'x', 'z', 'rpm', 'steering', 'power_kw', 'balance', 'height_m'].slice(0, replay.samples[0].length), ...replay.samples];
   const url = URL.createObjectURL(new Blob([rows.map(r => r.join()).join('\n')], { type: 'text/csv' }));
   el('a', { href: url, download: `${replay.trackName} ${time(replay.time)}.csv`.replace(/[/:]/g, '-') }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
@@ -656,6 +916,7 @@ function refresh() {
   if (tab === 'home') drawReplay();
   if (tab === 'laps') drawCompare();
   if (tab === 'insights') drawInsights();
+  if (tab === 'coaching') drawCoaching();
   dirty = data !== null;
 }
 addEventListener('resize', refresh);

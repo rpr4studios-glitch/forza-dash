@@ -23,7 +23,8 @@ export function at(samples, v, col, key = D) {
 // ---- lap analysis, shared by the comparison and the insights page
 // Later laps also hold steering (-1 to 1), engine power in kW, and balance:
 // front minus rear slip angle, so above zero the front is sliding more (understeer).
-export const STEER = 9, KW = 10, BAL = 11;
+// The last column is height in metres.
+export const STEER = 9, KW = 10, BAL = 11, Y = 12;
 
 export const isClean = l => !l.rewound && !l.pit;
 export const median = list => {
@@ -32,15 +33,16 @@ export const median = list => {
 };
 
 // Corners are the places where the car clearly slows down. Each one runs from the fastest point before it to the fastest after.
-export function corners(samples, slowdown = 12) {
+const SLOWDOWN = 12; // km/h, less than this is still the same corner
+export function corners(samples) {
   const out = [];
   let peak = samples[0], low = null, from = samples[0][D];
   for (const s of samples) {
     if (!low) {
       if (s[KMH] > peak[KMH]) peak = s;
-      else if (s[KMH] < peak[KMH] - slowdown) low = s;
+      else if (s[KMH] < peak[KMH] - SLOWDOWN) low = s;
     } else if (s[KMH] < low[KMH]) low = s;
-    else if (s[KMH] > low[KMH] + slowdown) {
+    else if (s[KMH] > low[KMH] + SLOWDOWN) {
       if (out.length) out.at(-1).to = from = peak[D];
       out.push({ from, apex: low[D] });
       low = null; peak = s;
@@ -57,13 +59,15 @@ const clockAt = (lap, d) => d <= 0 ? 0 : d >= lap.samples.at(-1)[D] ? lap.time :
 export function pass(lap, corner) {
   const s = lap.samples, end = Math.min(corner.to, s.at(-1)[D]);
   if (s[0][D] > corner.from + 20 || s.at(-1)[D] < corner.apex + 20) return null;
-  let slowest = Infinity, brakeAt = null, powerAt = null, apex = corner.apex;
+  let slowest = Infinity, brakeAt = null, powerAt = null, low = 0;
   const first = rowIndex(s, corner.from), last = rowIndex(s, end);
-  for (let i = first; i <= last; i++) if (s[i][KMH] < slowest) { slowest = s[i][KMH]; apex = s[i][D]; }
-  for (let i = first; i <= last; i++) {
-    if (brakeAt === null && s[i][D] <= apex && s[i][BRK] > 0.1) brakeAt = s[i][D];
-    if (powerAt === null && s[i][D] >= apex && s[i][THR] > 0.9) powerAt = s[i][D];
+  for (let i = first; i <= last; i++) if (s[i][KMH] < slowest) { slowest = s[i][KMH]; low = i; }
+  // Back through the slowing down, which can begin before `from` when this lap braked earlier than the one the corners came from.
+  for (let i = low, top = slowest; i >= 0 && s[i][KMH] > top - SLOWDOWN; i--) {
+    top = Math.max(top, s[i][KMH]);
+    if (s[i][BRK] > 0.1) brakeAt = s[i][D];
   }
+  for (let i = low; i <= last && powerAt === null; i++) if (s[i][THR] > 0.9) powerAt = s[i][D];
   return { time: clockAt(lap, corner.to) - clockAt(lap, corner.from), slowest, brakeAt, powerAt };
 }
 
@@ -133,4 +137,36 @@ export function racePlan({ laps, lapTime, fuel, wear, limit, pit }) {
   const count = Math.max(1, Math.ceil(laps / stint));
   const stints = Array.from({ length: count }, (_, i) => Math.floor(laps / count) + (i < laps % count ? 1 : 0));
   return { stints, stint, fuel: stints.map(n => n * fuel), total: laps * lapTime + (count - 1) * pit };
+}
+
+// ---- braking coach
+const STEP_M = 10, TRY_M = 5; // small on purpose: laps are saved every 5 m, and a big jump ends in the gravel
+
+// The next braking point to aim for in one corner. `passes` run oldest to newest: [{ time, brakeAt }]
+export function nextBrake(passes) {
+  const middle = median(passes.map(p => p.brakeAt).filter(v => v !== null));
+  if (middle === null) return null;
+  // Far from the rest is a different moment, such as a slide, not another braking point.
+  const list = passes.filter(p => p.brakeAt !== null && Math.abs(p.brakeAt - middle) <= 150), recent = list.slice(-5), points = recent.map(p => p.brakeAt);
+  if (!list.length) return null;
+  const best = list.reduce((a, b) => (b.time < a.time ? b : a)), usual = median(points), gap = best.brakeAt - usual;
+  const out = { best: best.brakeAt, usual, spread: Math.max(...points) - Math.min(...points), lost: median(recent.map(p => p.time)) - best.time, mark: best.brakeAt };
+  if (list.length < 3) return { ...out, kind: 'learn' };
+  if (out.spread > 25) return { ...out, kind: 'steady' };
+  if (Math.abs(gap) >= 5) return { ...out, kind: 'match', mark: usual + Math.max(-STEP_M, Math.min(STEP_M, gap)) };
+  if (list.filter(p => p.brakeAt >= best.brakeAt + TRY_M).length >= 2) return { ...out, kind: 'hold' };
+  return { ...out, kind: 'later', mark: best.brakeAt + TRY_M };
+}
+
+// Braking marks for every corner of one track and car. Only the three costliest corners change at a time; the rest keep your best point.
+export function coachPlan(laps) {
+  if (!laps.length) return null;
+  const good = laps.filter(isClean), use = good.length ? good : laps, ref = use.reduce((a, b) => (b.time < a.time ? b : a));
+  const list = corners(ref.samples).map(c => ({ ...c, slowest: at(ref.samples, c.apex, KMH), ...nextBrake(use.map(l => pass(l, c)).filter(Boolean)) }));
+  const work = list.filter(c => c.kind && c.kind !== 'hold' && c.kind !== 'learn').sort((a, b) => b.lost - a.lost).slice(0, 3);
+  for (const c of list) {
+    c.focus = work.includes(c);
+    if (c.kind && !c.focus && c.kind !== 'learn') { c.mark = c.best; c.kind = 'hold'; }
+  }
+  return { ref, count: good.length, corners: list };
 }
