@@ -170,3 +170,26 @@ export function coachPlan(laps) {
   }
   return { ref, count: good.length, corners: list };
 }
+
+// One lap joined from the quickest pass of each part of the track. `cuts` are the distances where parts meet.
+// shortcut: speeds do not have to match where two laps meet, so this is a little optimistic; it needs a model of the car to do better
+const BLEND = 80; // metres over which the car moves from one lap's line to the next
+export function bestParts(laps, cuts) {
+  const start = Math.max(...laps.map(l => l.samples[0][D])), end = Math.min(...laps.map(l => l.samples.at(-1)[D]));
+  const marks = [start, ...cuts.filter(d => d > start && d < end).sort((a, b) => a - b), end], samples = [];
+  let clock = 0, before = null;
+  for (let i = 0; i < marks.length - 1; i++) {
+    const from = marks[i], to = marks[i + 1], last = i === marks.length - 2;
+    const took = l => (last ? l.time : at(l.samples, to, T)) - (i ? at(l.samples, from, T) : 0);
+    const lap = laps.reduce((a, b) => (took(b) < took(a) ? b : a)), s = lap.samples, began = i ? at(s, from, T) : 0;
+    for (let d = from; d < to; d += 5) {
+      const row = [...s[rowIndex(s, d)]], mix = before && before !== lap ? Math.min(1, (d - from) / BLEND) : 1;
+      for (const k of [KMH, THR, BRK]) row[k] = at(s, d, k);
+      for (const k of [X, Z]) row[k] = at(s, d, k) * mix + (mix < 1 ? at(before.samples, d, k) * (1 - mix) : 0);
+      row[D] = d; row[T] = clock + at(s, d, T) - began;
+      samples.push(row);
+    }
+    clock += took(lap); before = lap;
+  }
+  return { samples, time: clock };
+}

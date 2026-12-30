@@ -1,4 +1,4 @@
-import { at, rowIndex, D, T, KMH, THR, BRK, GEAR, X, Z, RPM, corners, pass, reasons, thirds, powerCurve, shiftPoint, balance, racePlan, median, isClean, coachPlan, Y } from './interp.js';
+import { at, rowIndex, D, T, KMH, THR, BRK, GEAR, X, Z, RPM, corners, pass, reasons, thirds, powerCurve, shiftPoint, balance, racePlan, median, isClean, coachPlan, bestParts, Y } from './interp.js';
 
 const $ = id => document.getElementById(id);
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -674,7 +674,7 @@ const tip = c => {
 async function drawCoaching() {
   if (!await loadSet('co-empty', 'co-body', 'co-pick', 'co-note')) return;
   if (coachSet !== set) {
-    coachSet = set; coaching = coachPlan(set); chosen = null;
+    coachSet = set; coaching = coachPlan(set); chosen = null; stopSim();
     const s = coaching.ref.samples, tall = [coaching.ref, ...set].find(l => l.samples[0][Y] !== undefined);
     // Laps from before height was recorded borrow it from a newer lap of the same track.
     const y = tall ? s.map(r => at(tall.samples, r[D], Y) ?? tall.samples.at(-1)[Y]) : s.map(() => 0), low = Math.min(...y);
@@ -700,7 +700,7 @@ async function drawCoaching() {
 }
 const roadAt = d => road[Math.max(0, Math.min(road.length - 1, rowIndex(road, d, 'd')))];
 function choose(c) {
-  chosen = c;
+  chosen = c; follow(false);
   const i = [...$('co-list').children].findIndex(li => li.querySelector('b').textContent === `${c.n}`);
   [...$('co-list').children].forEach((li, k) => li.firstChild.setAttribute('aria-pressed', k === i));
   const from = roadAt(c.kind ? c.mark : c.from), to = roadAt(c.apex);
@@ -720,8 +720,63 @@ function fly(goal) {
     if (t < 1) requestAnimationFrame(move);
   })();
 }
-$('co-out').onclick = () => fly(home);
-$('co-top').onclick = () => fly({ ...cam, pitch: Math.PI / 2 });
+$('co-out').onclick = () => { follow(false); fly(home); };
+$('co-top').onclick = () => { follow(false); fly({ ...cam, pitch: Math.PI / 2 }); };
+
+// Your saved laps drive the track together, all starting at the same moment.
+let sim = null;
+function startSim() {
+  const good = clean(), list = good.length ? good : set, best = bestOf(list), others = list.filter(l => l !== best).slice(-3);
+  const cars = others.map(l => ({ lap: l, name: time(l.time), paint: '#8f9a94' }));
+  if (good.length > 1) { const lap = bestParts(good, coaching.corners.map(c => c.from)); cars.push({ lap, name: `Target ${time(lap.time)}`, paint: color.a }); }
+  cars.push({ lap: best, name: `Best ${time(best.time)}`, paint: '#f4f6f2' });
+  sim = { cars, best, t: 0, end: Math.max(...cars.map(c => c.lap.time)), playing: true, rate: 1, tick: performance.now(), follow: false, yaw: 0 };
+  chosen = null;
+  for (const li of $('co-list').children) li.firstChild.setAttribute('aria-pressed', false);
+  $('co-sim').hidden = false; $('co-seek').max = sim.end;
+  setText('co-drive', 'Stop'); setText('co-rate', '1×'); setText('co-play', 'Pause');
+  setText('co-about', good.length > 1 ? 'Target joins the quickest parts of your clean laps.' : good.length ? 'Drive another clean lap here to get a target car.' : 'This lap has a rewind or pit stop.');
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) fly(home); else follow(true);
+}
+function stopSim() {
+  if (!sim) return;
+  sim = null; $('co-sim').hidden = true; setText('co-drive', 'Drive my laps');
+}
+function follow(on) {
+  if (!sim) return;
+  if (on) { flight++; chosen = null; cam.r = 75; cam.pitch = 0.32; sim.yaw = 0; }
+  sim.follow = on; $('co-follow').setAttribute('aria-pressed', on);
+}
+function playSim(on) { sim.playing = on; sim.tick = performance.now(); setText('co-play', on ? 'Pause' : 'Play'); }
+$('co-drive').onclick = () => { if (sim) { stopSim(); fly(home); } else startSim(); };
+$('co-play').onclick = () => { if (sim.t >= sim.end) sim.t = 0; playSim(!sim.playing); };
+$('co-rate').onclick = () => { sim.rate = sim.rate === 8 ? 1 : sim.rate * 2; setText('co-rate', `${sim.rate}×`); };
+$('co-follow').onclick = () => { if (sim.follow) { follow(false); fly(home); } else follow(true); };
+$('co-seek').oninput = e => { sim.t = Number(e.target.value); };
+const moment = (lap, t) => { const s = lap.samples, v = Math.max(s[0][T], Math.min(t, s.at(-1)[T])); return k => at(s, v, k, T); };
+const height = d => roadAt(d) && (at(road, d, 'y', 'd') ?? roadAt(d).y);
+(function drive() {
+  requestAnimationFrame(drive);
+  if (!sim || tab !== 'coaching') { if (sim) sim.tick = performance.now(); return; }
+  const now = performance.now();
+  if (sim.playing) { sim.t = Math.min(sim.end, sim.t + (now - sim.tick) / 1000 * sim.rate); if (sim.t >= sim.end) playSim(false); }
+  sim.tick = now;
+  const you = moment(sim.best, sim.t), d = you(D), s = sim.best.samples;
+  if (sim.follow) {
+    const a = roadAt(d - 25), b = roadAt(d + 35);
+    Object.assign(cam, { x: you(X), z: you(Z), y: height(d), yaw: Math.atan2(b.x - a.x, b.z - a.z) + sim.yaw });
+  }
+  $('co-seek').value = sim.t;
+  setText('co-clock', time(sim.t));
+  let i = rowIndex(s, d); while (i > 0 && s[i][GEAR] > 10) i--;
+  setText('co-now', `${Math.round(speed(you(KMH)))} ${unit()}, gear ${s[i][GEAR] || 'R'}${you(BRK) > 0.1 ? ', braking' : you(THR) > 0.9 ? ', flat out' : ''}`);
+  const target = sim.cars.find(c => c.paint === color.a);
+  if (target) {
+    const there = Math.min(moment(target.lap, sim.t)(D), s.at(-1)[D]), gap = sim.t >= target.lap.time ? sim.best.time - target.lap.time : (at(s, there, T) ?? sim.t) - sim.t;
+    setText('co-gap', Math.abs(gap) < 0.05 ? 'Level with the target' : `Target ${Math.abs(gap).toFixed(1)} s ${gap > 0 ? 'ahead' : 'behind'}`);
+  } else setText('co-gap', '');
+  drawRoad();
+})();
 
 function drawRoad() {
   const { g, w, h } = canvas($('co-map'));
@@ -777,6 +832,7 @@ function drawRoad() {
   // Posts and labels sit on top, so that a hill never hides a braking point.
   g.textAlign = 'center'; g.textBaseline = 'middle';
   const close = cam.r < home.r * 0.45, tall = cam.r * 0.13;
+  const pill = (x, y, half, round, fill, label) => { g.beginPath(); g.roundRect(x - half, y - 11, half * 2, 22, round); g.fillStyle = fill; g.fill(); g.fillStyle = '#101312'; g.fillText(label, x, y + 1); };
   const post = (d, stroke, up, label, wide) => {
     const r = roadAt(d), foot = see(r.x, r.y + base, r.z), head = see(r.x, r.y + base + up, r.z);
     if (!foot || !head) return;
@@ -785,8 +841,7 @@ function drawRoad() {
     const y = Math.min(head[1], foot[1] - 22);
     g.font = '600 13px "Avenir Next", sans-serif';
     const half = wide ? g.measureText(label).width / 2 + 8 : 11;
-    g.beginPath(); g.roundRect(head[0] - half, y - 11, half * 2, 22, wide ? 4 : 11); g.fillStyle = stroke; g.fill();
-    g.fillStyle = '#101312'; g.fillText(label, head[0], y + 1);
+    pill(head[0], y, half, wide ? 4 : 11, stroke, label);
   };
   for (const c of [...coaching.corners].sort((a, b) => a.focus - b.focus)) {
     if (c === chosen && close) continue;
@@ -800,11 +855,45 @@ function drawRoad() {
       post(c.mark, color.bad, tall * 1.15, `Corner ${c.n}: brake here`, true);
     }
   }
+  if (!sim) return;
+  // Cars are where you really drove, but drawn larger than life like the road. Far ones first.
+  const wide = half * 0.15, long = wide * 2.3;
+  const cars = sim.cars.map(c => {
+    const now = moment(c.lap, sim.t), d = now(D), s = c.lap.samples, clip = v => Math.max(s[0][D], Math.min(s.at(-1)[D], v));
+    const ax = at(s, clip(d - 8), X), az = at(s, clip(d - 8), Z), bx = at(s, clip(d + 8), X), bz = at(s, clip(d + 8), Z), l = Math.hypot(bx - ax, bz - az) || 1;
+    return { ...c, x: now(X), z: now(Z), y: height(d) + base, fx: (bx - ax) / l, fz: (bz - az) / l, brake: now(BRK) > 0.1, spot: see(now(X), height(d) + base, now(Z)) };
+  }).filter(c => c.spot).sort((a, b) => b.spot[2] - a.spot[2]);
+  for (const c of cars) {
+    const point = (side, along, up) => see(c.x + c.fz * side * wide + c.fx * along * long, c.y + up * wide, c.z - c.fx * side * wide + c.fz * along * long);
+    const face = (points, fill, shade) => { if (!points.every(Boolean)) return; shape(points, fill); if (shade) shape(points, `rgb(0 0 0 / ${shade})`); };
+    const ex = eyeX - c.x, ez = eyeZ - c.z, ahead = ex * c.fx + ez * c.fz > 0 ? 1 : -1, beside = ex * c.fz - ez * c.fx > 0 ? 1 : -1;
+    const box = (w, from, to, low, high, fill, tail) => {
+      const end = ahead > 0 ? to : from;
+      face([point(beside * w, from, low), point(beside * w, to, low), point(beside * w, to, high), point(beside * w, from, high)], fill, 0.35);
+      face([point(-w, end, low), point(w, end, low), point(w, end, high), point(-w, end, high)], fill, 0.5);
+      if (tail && ahead < 0) for (const k of [-1, 1]) face([point(k * w, end, high * 0.5), point(k * w * 0.45, end, high * 0.5), point(k * w * 0.45, end, high * 0.9), point(k * w, end, high * 0.9)], c.brake ? '#ff2a1f' : '#5e1512');
+      face([point(-w, from, high), point(w, from, high), point(w, to, high), point(-w, to, high)], fill);
+    };
+    face([point(-1.15, -1.06, 0), point(1.15, -1.06, 0), point(1.15, 1.06, 0), point(-1.15, 1.06, 0)], 'rgb(0 0 0 / 0.45)');
+    box(1, -1, 1, 0.2, 0.75, c.paint, true);
+    box(0.78, -0.55, 0.3, 0.75, 1.3, '#1b2422');
+    box(0.7, -0.45, 0.12, 1.3, 1.36, c.paint);
+  }
+  g.font = '600 13px "Avenir Next", sans-serif';
+  const taken = [];
+  for (const c of cars.reverse()) { // nearest first; the rest move up so that names never cover each other
+    const top = see(c.x, c.y + wide * 2.2, c.z), w2 = g.measureText(c.name).width / 2 + 8;
+    if (!top) continue;
+    let y = top[1] - 14;
+    while (taken.some(o => Math.abs(o.x - top[0]) < o.w + w2 && Math.abs(o.y - y) < 24)) y -= 6;
+    taken.push({ x: top[0], y, w: w2 });
+    pill(top[0], y, w2, 4, c.paint, c.name);
+  }
 }
 // Drag to turn, two fingers or the wheel to zoom.
 const fingers = new Map();
 const zoom = by => { flight++; cam.r = Math.max(60, Math.min(home.r * 1.6, cam.r * by)); drawRoad(); };
-const turn = (yaw, pitch) => { flight++; cam.yaw += yaw; cam.pitch = Math.max(0.12, Math.min(Math.PI / 2, cam.pitch + pitch)); drawRoad(); };
+const turn = (yaw, pitch) => { flight++; if (sim?.follow) sim.yaw += yaw; else cam.yaw += yaw; cam.pitch = Math.max(0.12, Math.min(Math.PI / 2, cam.pitch + pitch)); drawRoad(); };
 const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; };
 $('co-map').onpointerdown = e => { $('co-map').setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.offsetX, e.offsetY]); };
 $('co-map').onpointermove = e => {

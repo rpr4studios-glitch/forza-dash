@@ -188,7 +188,12 @@
   <div id="co-body" hidden>
     <section class="stage">
       <canvas id="co-map" tabindex="0" role="img" aria-label="3D track map with braking points. Arrow keys turn it, plus and minus zoom."></canvas>
-      <div class="views"><button id="co-out">Whole track</button><button id="co-top">From above</button></div>
+      <div class="views"><button id="co-out">Whole track</button><button id="co-top">From above</button><button id="co-drive">Drive my laps</button></div>
+      <div class="sim" id="co-sim" hidden>
+        <p><b id="co-now"></b> <span id="co-gap"></span></p>
+        <div><button id="co-play">Pause</button><input id="co-seek" type="range" min="0" step="0.05" aria-label="Position in the lap"><span id="co-clock"></span><button id="co-rate" aria-label="Playback speed">1×</button><button id="co-follow" aria-pressed="true">Follow</button></div>
+        <p id="co-about"></p>
+      </div>
       <p class="scale keys"><i class="brk"></i>Braking <i class="thr"></i>Flat out <i class="lift"></i>In between <span id="co-height"></span></p>
     </section>
     <section class="panel plan">

@@ -172,3 +172,6 @@ footer { color: var(--dim); font-size: 13px; padding-top: 14px; }
 /* The wide road can pass behind this */
 #coaching .keys { background: #1a1f1dd9; right: auto; max-width: calc(100% - 24px); }
 #coaching .keys { padding: 4px 8px; border-radius: 4px; }
+.sim { position: absolute; left: 12px; right: 12px; bottom: 52px; padding: 8px 12px; border-radius: 6px; background: #1a1f1dd9; font-variant-numeric: tabular-nums; }
+.sim div { display: flex; align-items: center; gap: 8px; margin: 6px 0; } .sim input { flex: 1; min-width: 40px; } .sim button { min-height: 44px; }
+.sim b { font-size: 18px; } #co-gap { margin-left: 10px; color: var(--ink); } #co-about { color: var(--dim); font-size: 13px; }
